@@ -1,79 +1,118 @@
 import ScreenSaver
+import AVFoundation   // Apple's audio/video toolbox
 
 
-// This class IS the screensaver. macOS will find it, create it,
-// and display it. It inherits from Apple's ScreenSaverView base class.
 class
 ScreenSaverGULView: ScreenSaverView
 {
-    // The horizontal position of the square we'll animate.
-    // "var" = a value that can change. "CGFloat" = a decimal number type
-    // used for screen coordinates.
+    // The "engine" that plays video. AVQueuePlayer is a player that can
+    // hold a queue of items — we use it because AVPlayerLooper (our
+    // leak-free looping helper) requires this specific player type.
     private
     var
-    squareX: CGFloat = 0
+    player: AVQueuePlayer!
 
-    // ---- SETUP (runs once, when macOS creates the screensaver) ----
-    // isPreview is true when this is the small thumbnail in System Settings,
-    // false when running full-screen for real.
+    // The looping helper. It watches the player and seamlessly repeats
+    // the video forever WITHOUT the memory growth Brooklyn had.
+    private
+    var
+    looper: AVPlayerLooper?
+
+    // The visible surface the player draws onto.
+    private
+    var
+    playerLayer: AVPlayerLayer!
+
+
+    // ---- SETUP (runs once when macOS creates the screensaver) ----
     override
     init?(frame: NSRect,
           isPreview: Bool)
     {
         super.init(frame: frame,
                    isPreview: isPreview)
-        // How often animateOneFrame() gets called: every 1/30th of a
-        // second = 30 frames per second.
-        animationTimeInterval = 1.0 / 30.0
+        setupVideo()
     }
 
 
-    // Swift requires this second init to exist. You never call it yourself.
     required
     init?(coder: NSCoder)
     {
         super.init(coder: coder)
+        setupVideo()
     }
 
 
-    // ---- DRAWING (paints one frame on screen) ----
-    override
+    private
     func
-    draw(_ rect: NSRect)
+    setupVideo()
     {
-        // 1. Fill the entire background with a dark blue.
-        NSColor(red: 0.05,
-                green: 0.10,
-                blue: 0.25,
-                alpha: 1.0).setFill()
-        rect.fill()
+        // Turn this view into a "layer-backed" view so it can host layers.
+        wantsLayer = true
 
-        // 2. Draw a white square at the current position, vertically centered.
-        let size: CGFloat = 100
-        let square = NSRect(x: squareX,
-                            y: bounds.midY - size / 2,
-                            width: size,
-                            height: size)
-        NSColor.white.setFill()
-        square.fill()
-    }
-
-
-    // ---- ANIMATION TICK (called 30 times per second) ----
-    override
-    func
-    animateOneFrame()
-    {
-        // Move the square 4 points to the right each tick.
-        squareX += 4
-
-        // If it has gone off the right edge, wrap around to the left.
-        if (bounds.width < squareX)
+        // Find test.mov INSIDE our screensaver bundle. Bundle(for:) points
+        // at THIS screensaver's bundle (not the system), which is where our
+        // video was copied. If it's missing, we stop here safely.
+        guard
+        let
+        url = Bundle(for: ScreenSaverGULView.self).url(forResource: "test",
+                                                       withExtension: "mov")
+        else
         {
-            squareX = -100
+            return
         }
 
-        // Tell macOS: "the picture changed — please call draw() again."
-        setNeedsDisplay(bounds)
+        // Wrap the file in a "player item" — one playable piece of media.
+        let item = AVPlayerItem(url: url)
+
+        // Create the queue player starting with that item.
+        player = AVQueuePlayer(playerItem: item)
+
+        // Mute it — screensavers should be silent.
+        player.isMuted = true
+
+        // Set up seamless looping of that single item, forever.
+        looper = AVPlayerLooper(player: player,
+                                templateItem: item)
+
+        // Create the visible layer and connect it to the player.
+        playerLayer = AVPlayerLayer(player: player)
+        // Make the video fill the view, cropping if needed (no black bars).
+        playerLayer.videoGravity = .resizeAspectFill
+        // The layer should cover the whole view area.
+        playerLayer.frame = bounds
+
+        // Put the layer onto our view so the video becomes visible.
+        layer?.addSublayer(playerLayer)
+    }
+
+
+    // ---- KEEP THE VIDEO SIZED TO THE VIEW ----
+    // Called when the view's size changes; keep the layer matching it.
+    override
+    func
+    layout()
+    {
+        super.layout()
+        playerLayer?.frame = bounds
+    }
+
+
+    // ---- ON / OFF (the OS lifecycle) ----
+    override
+    func
+    startAnimation()
+    {
+        super.startAnimation()
+        player?.play()    // macOS says "you're on screen" → play
+    }
+
+
+    override
+    func
+    stopAnimation()
+    {
+        super.stopAnimation()
+        player?.pause()   // macOS says "you're dismissed" → pause
     }
 }
