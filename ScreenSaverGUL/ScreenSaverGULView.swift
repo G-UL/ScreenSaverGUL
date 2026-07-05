@@ -13,16 +13,19 @@ ScreenSaverGULView: ScreenSaverView
     var
     player: AVQueuePlayer!
 
+
     // The looping helper. It watches the player and seamlessly repeats
     // the video forever WITHOUT the memory growth Brooklyn had.
     private
     var
     looper: AVPlayerLooper?
 
+
     // The visible surface the player draws onto.
     private
     var
     playerLayer: AVPlayerLayer!
+
 
     // The ordered list of video URLs we'll play. This is the key hook for
     // your future feature: today we fill it alphabetically, but later your
@@ -60,8 +63,20 @@ ScreenSaverGULView: ScreenSaverView
         
         // --- DISCOVER all .mov files inside our bundle ---
         let bundle = Bundle(for: ScreenSaverGULView.self)
-        let found = bundle.urls(forResourcesWithExtension: "mov",
-                                subdirectory: nil) ?? []
+        // The Apple-native video formats AVFoundation plays reliably.
+        let videoExtensions = ["mov",
+                               "mp4",
+                               "m4v",
+                               "mpg",
+                               "mpeg"]
+        // Collect every matching file across all those extensions.
+        var found: [URL] = []
+        for ext in videoExtensions
+        {
+            let matches = bundle.urls(forResourcesWithExtension: ext,
+                                      subdirectory: nil) ?? []
+            found.append(contentsOf: matches)
+        }
         
         // Sort alphabetically by filename for a predictable order.
         // (LATER: replace this line with the user's chosen order.)
