@@ -22,3 +22,7 @@ Notice startAnimation/stopAnimation come back now — in Step 1 I removed them b
 AVFoundation (toolbox), AVPlayer (engine), AVPlayerLayer (visible surface), placed in a layer-backed view, started/stopped by the OS lifecycle.
 
 
+A real video screensaver, playing full-screen, silent, and looping the leak-free way with AVPlayerLooper, implemented. You sidestepped the exact bug that plagues Brooklyn, right from the start.
+
+Also worth noting: you just learned the development refresh cycle — rebuild, copy the fresh .saver into place, clear caches, run. You'll use that same loop every time you change code from here on. Keep those Terminal commands handy; they're your test cycle.
+

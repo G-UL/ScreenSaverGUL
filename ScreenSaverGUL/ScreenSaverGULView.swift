@@ -1,5 +1,6 @@
 import ScreenSaver
-import AVFoundation   // Apple's audio/video toolbox
+// Apple's audio/video toolbox
+import AVFoundation
 
 
 class
@@ -23,6 +24,13 @@ ScreenSaverGULView: ScreenSaverView
     var
     playerLayer: AVPlayerLayer!
 
+    // The ordered list of video URLs we'll play. This is the key hook for
+    // your future feature: today we fill it alphabetically, but later your
+    // app can supply a user-defined order here instead.
+    private
+    var
+    videoURLs: [URL] = []
+
 
     // ---- SETUP (runs once when macOS creates the screensaver) ----
     override
@@ -31,62 +39,92 @@ ScreenSaverGULView: ScreenSaverView
     {
         super.init(frame: frame,
                    isPreview: isPreview)
-        setupVideo()
+        setupVideos()
     }
-
-
+    
+    
     required
     init?(coder: NSCoder)
     {
         super.init(coder: coder)
-        setupVideo()
+        setupVideos()
     }
-
-
+    
+    
     private
     func
-    setupVideo()
+    setupVideos()
     {
         // Turn this view into a "layer-backed" view so it can host layers.
         wantsLayer = true
-
-        // Find test.mov INSIDE our screensaver bundle. Bundle(for:) points
-        // at THIS screensaver's bundle (not the system), which is where our
-        // video was copied. If it's missing, we stop here safely.
-        guard
-        let
-        url = Bundle(for: ScreenSaverGULView.self).url(forResource: "test",
-                                                       withExtension: "mov")
-        else
-        {
-            return
-        }
-
-        // Wrap the file in a "player item" — one playable piece of media.
-        let item = AVPlayerItem(url: url)
-
-        // Create the queue player starting with that item.
-        player = AVQueuePlayer(playerItem: item)
-
-        // Mute it — screensavers should be silent.
+        
+        // --- DISCOVER all .mov files inside our bundle ---
+        let bundle = Bundle(for: ScreenSaverGULView.self)
+        let found = bundle.urls(forResourcesWithExtension: "mov",
+                                subdirectory: nil) ?? []
+        
+        // Sort alphabetically by filename for a predictable order.
+        // (LATER: replace this line with the user's chosen order.)
+        videoURLs = found.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        
+        // If no videos were found, stop safely.
+        guard !videoURLs.isEmpty else { return }
+        
+        // --- BUILD the player with all videos queued up ---
+        player = AVQueuePlayer()
         player.isMuted = true
-
-        // Set up seamless looping of that single item, forever.
-        looper = AVPlayerLooper(player: player,
-                                templateItem: item)
-
-        // Create the visible layer and connect it to the player.
+        fillQueue()
+        
+        // --- Visible layer ---
         playerLayer = AVPlayerLayer(player: player)
-        // Make the video fill the view, cropping if needed (no black bars).
         playerLayer.videoGravity = .resizeAspectFill
-        // The layer should cover the whole view area.
         playerLayer.frame = bounds
-
-        // Put the layer onto our view so the video becomes visible.
         layer?.addSublayer(playerLayer)
+        
+        // --- Watch for the LAST video finishing, so we can loop the set ---
+        NotificationCenter.default.addObserver(self,
+                                               selector: #selector(didReachEnd),
+                                               name: .AVPlayerItemDidPlayToEndTime,
+                                               object: nil)
     }
 
 
+    // Load a fresh AVPlayerItem for each URL into the queue, in order.
+    private func fillQueue() {
+        player.removeAllItems()
+        for url in videoURLs
+        {
+            let item = AVPlayerItem(url: url)
+            if player.canInsert(item, after: nil)
+            {
+                player.insert(item, after: nil)
+            }
+        }
+    }
+    
+    
+    // Called each time ANY video finishes. When the queue empties (the last
+    // one just ended), we refill it to loop the whole set. This is the
+    // leak-free approach: we rebuild fresh instead of endlessly appending.
+    @objc
+    private
+    func
+    didReachEnd(_ note: Notification)
+    {
+        // Only react to items from OUR player.
+        guard
+            let
+                finished = note.object as? AVPlayerItem,
+            player.items().contains(finished) ||
+                player.items().isEmpty else { return }
+        if player.items().count <= 1
+        {
+            fillQueue()
+            player.play()
+        }
+    }
+    
+    
     // ---- KEEP THE VIDEO SIZED TO THE VIEW ----
     // Called when the view's size changes; keep the layer matching it.
     override
@@ -96,8 +134,8 @@ ScreenSaverGULView: ScreenSaverView
         super.layout()
         playerLayer?.frame = bounds
     }
-
-
+    
+    
     // ---- ON / OFF (the OS lifecycle) ----
     override
     func
@@ -106,13 +144,21 @@ ScreenSaverGULView: ScreenSaverView
         super.startAnimation()
         player?.play()    // macOS says "you're on screen" → play
     }
-
-
+    
+    
     override
     func
     stopAnimation()
     {
         super.stopAnimation()
         player?.pause()   // macOS says "you're dismissed" → pause
+    }
+    
+    
+    // Clean up the observer when this view goes away (good practice —
+    // avoids the kind of dangling references Brooklyn had trouble with).
+    deinit
+    {
+        NotificationCenter.default.removeObserver(self)
     }
 }
