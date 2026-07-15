@@ -44,23 +44,22 @@ ScreenSaverGULView: ScreenSaverView
                    isPreview: isPreview)
         setupVideos()
     }
-    
-    
+
+
     required
     init?(coder: NSCoder)
     {
         super.init(coder: coder)
         setupVideos()
     }
-    
-    
+
+
     private
     func
     setupVideos()
     {
         // Turn this view into a "layer-backed" view so it can host layers.
         wantsLayer = true
-        
         // --- DISCOVER all .mov files inside our bundle ---
         let bundle = Bundle(for: ScreenSaverGULView.self)
         // The Apple-native video formats AVFoundation plays reliably.
@@ -69,33 +68,75 @@ ScreenSaverGULView: ScreenSaverView
                                "m4v",
                                "mpg",
                                "mpeg"]
-        // Collect every matching file across all those extensions.
+        // List the Resources folder DIRECTLY. We can't use the bundle-resource
+        // API because videos are injected after build time — the bundle has no
+        // record of them. FileManager sees whatever is physically there.
         var found: [URL] = []
-        for ext in videoExtensions
+        if let resourcesURL = bundle.resourceURL,
+           let contents = try? FileManager.default.contentsOfDirectory(
+                at: resourcesURL,
+                includingPropertiesForKeys: nil
+           )
         {
-            let matches = bundle.urls(forResourcesWithExtension: ext,
-                                      subdirectory: nil) ?? []
-            found.append(contentsOf: matches)
+            found = contents.filter
+            {
+                url in videoExtensions.contains(url.pathExtension.lowercased())
+            }
         }
-        
-        // Sort alphabetically by filename for a predictable order.
-        // (LATER: replace this line with the user's chosen order.)
-        videoURLs = found.sorted { $0.lastPathComponent < $1.lastPathComponent }
-        
+        // TEMPORARY DIAGNOSTIC — remove later.
+        NSLog("GUL-SAVER: bundle path = \(bundle.bundlePath)")
+        NSLog("GUL-SAVER: resourceURL = \(String(describing: bundle.resourceURL))")
+        NSLog("GUL-SAVER: found \(found.count) videos")
+        for u in found {
+            NSLog("GUL-SAVER: video = \(u.lastPathComponent)")
+        }
+        // Try to read the user's chosen order from "order.txt".
+        if let orderURL = bundle.url(forResource: "order",
+                                     withExtension: "txt"),
+           let orderText = try? String(contentsOf: orderURL,
+                                       encoding: .utf8)
+        {
+            // Each non-empty line is a filename, in play order.
+            let orderedNames = orderText
+                .split(separator: "\n")
+                .map { $0.trimmingCharacters(in: .whitespaces) }
+                .filter { !$0.isEmpty }
+
+            // Match each name to its actual file URL, keeping the order.
+            var ordered: [URL] = []
+            for name in orderedNames
+            {
+                if let match = found.first(where: { $0.lastPathComponent == name })
+                {
+                    ordered.append(match)
+                }
+            }
+
+            // Use the ordered list if we matched anything; otherwise fall back.
+            videoURLs = ordered.isEmpty ?
+                        found.sorted { $0.lastPathComponent < $1.lastPathComponent } :
+                        ordered
+        }
+        else
+        {
+            // No order file — fall back to alphabetical (engine still works).
+            videoURLs = found.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }
+
         // If no videos were found, stop safely.
         guard !videoURLs.isEmpty else { return }
-        
+
         // --- BUILD the player with all videos queued up ---
         player = AVQueuePlayer()
         player.isMuted = true
         fillQueue()
-        
+
         // --- Visible layer ---
         playerLayer = AVPlayerLayer(player: player)
         playerLayer.videoGravity = .resizeAspectFill
         playerLayer.frame = bounds
         layer?.addSublayer(playerLayer)
-        
+
         // --- Watch for the LAST video finishing, so we can loop the set ---
         NotificationCenter.default.addObserver(self,
                                                selector: #selector(didReachEnd),
@@ -116,8 +157,8 @@ ScreenSaverGULView: ScreenSaverView
             }
         }
     }
-    
-    
+
+
     // Called each time ANY video finishes. When the queue empties (the last
     // one just ended), we refill it to loop the whole set. This is the
     // leak-free approach: we rebuild fresh instead of endlessly appending.
@@ -138,8 +179,8 @@ ScreenSaverGULView: ScreenSaverView
             player.play()
         }
     }
-    
-    
+
+
     // ---- KEEP THE VIDEO SIZED TO THE VIEW ----
     // Called when the view's size changes; keep the layer matching it.
     override
@@ -149,8 +190,8 @@ ScreenSaverGULView: ScreenSaverView
         super.layout()
         playerLayer?.frame = bounds
     }
-    
-    
+
+
     // ---- ON / OFF (the OS lifecycle) ----
     override
     func
@@ -159,8 +200,8 @@ ScreenSaverGULView: ScreenSaverView
         super.startAnimation()
         player?.play()    // macOS says "you're on screen" → play
     }
-    
-    
+
+
     override
     func
     stopAnimation()
@@ -168,8 +209,8 @@ ScreenSaverGULView: ScreenSaverView
         super.stopAnimation()
         player?.pause()   // macOS says "you're dismissed" → pause
     }
-    
-    
+
+
     // Clean up the observer when this view goes away (good practice —
     // avoids the kind of dangling references Brooklyn had trouble with).
     deinit
