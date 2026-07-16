@@ -14,13 +14,6 @@ ScreenSaverGULView: ScreenSaverView
     player: AVQueuePlayer!
 
 
-    // The looping helper. It watches the player and seamlessly repeats
-    // the video forever WITHOUT the memory growth Brooklyn had.
-    private
-    var
-    looper: AVPlayerLooper?
-
-
     // The visible surface the player draws onto.
     private
     var
@@ -33,6 +26,12 @@ ScreenSaverGULView: ScreenSaverView
     private
     var
     videoURLs: [URL] = []
+
+
+    // The items we've queued — so we can recognize our own notifications.
+    private
+    var
+    currentItems: [AVPlayerItem] = []
 
 
     // ---- SETUP (runs once when macOS creates the screensaver) ----
@@ -83,18 +82,15 @@ ScreenSaverGULView: ScreenSaverView
                 url in videoExtensions.contains(url.pathExtension.lowercased())
             }
         }
-        // TEMPORARY DIAGNOSTIC — remove later.
-        NSLog("GUL-SAVER: bundle path = \(bundle.bundlePath)")
-        NSLog("GUL-SAVER: resourceURL = \(String(describing: bundle.resourceURL))")
-        NSLog("GUL-SAVER: found \(found.count) videos")
-        for u in found {
-            NSLog("GUL-SAVER: video = \(u.lastPathComponent)")
-        }
+
         // Try to read the user's chosen order from "order.txt".
-        if let orderURL = bundle.url(forResource: "order",
-                                     withExtension: "txt"),
-           let orderText = try? String(contentsOf: orderURL,
-                                       encoding: .utf8)
+        // Build the path directly — the bundle-resource API can't see
+        // files injected after build time (same reason as the videos).
+        if let resourcesURL = bundle.resourceURL,
+           let orderText = try? String(
+                contentsOf: resourcesURL.appendingPathComponent("order.txt"),
+                encoding: .utf8
+           )
         {
             // Each non-empty line is a filename, in play order.
             let orderedNames = orderText
@@ -146,33 +142,37 @@ ScreenSaverGULView: ScreenSaverView
 
 
     // Load a fresh AVPlayerItem for each URL into the queue, in order.
-    private func fillQueue() {
+    private
+    func
+    fillQueue()
+    {
         player.removeAllItems()
+        currentItems = []
         for url in videoURLs
         {
             let item = AVPlayerItem(url: url)
             if player.canInsert(item, after: nil)
             {
-                player.insert(item, after: nil)
+                player.insert(item,
+                              after: nil)
+                currentItems.append(item)
             }
         }
     }
 
 
-    // Called each time ANY video finishes. When the queue empties (the last
-    // one just ended), we refill it to loop the whole set. This is the
-    // leak-free approach: we rebuild fresh instead of endlessly appending.
+    // Called when a video finishes. Only respond to OUR items, and refill
+    // when the last one ends — looping the whole set, leak-free.
     @objc
     private
     func
     didReachEnd(_ note: Notification)
     {
-        // Only react to items from OUR player.
-        guard
-            let
-                finished = note.object as? AVPlayerItem,
-            player.items().contains(finished) ||
-                player.items().isEmpty else { return }
+        // Ignore notifications from other players in this shared host process.
+        guard let finished = note.object as? AVPlayerItem,
+              currentItems.contains(finished) else { return }
+
+        // If that was our last queued item, rebuild and continue.
         if player.items().count <= 1
         {
             fillQueue()
